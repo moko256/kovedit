@@ -17,6 +17,7 @@
   import { installNativeAppMenu } from "#lib/editor/install-native-menu.js";
   import { detectMenuSurface } from "#lib/editor/menu-surface.js";
   import { maxPlayheadFrames } from "#lib/editor/playhead.js";
+  import { previewReadModelFromSource } from "#lib/editor/preview-model.js";
   import { resolveTransportHotkey } from "#lib/editor/transport-hotkeys.js";
   import EditorMenuBar from "./EditorMenuBar.svelte";
   import EditorShell from "./EditorShell.svelte";
@@ -36,6 +37,7 @@
   const menuSurface = detectMenuSurface();
   const showWebMenu = menuSurface === "web";
   const propertyHandlers = propertiesPanelHandlersFromAction(action);
+  const previewModel = previewReadModelFromSource(store);
   const fileMenuActions = {
     export: () => action.exportProject(),
   };
@@ -135,7 +137,7 @@
     />
   {/snippet}
   {#snippet preview()}
-    <PreviewPane {store}>
+    <PreviewPane model={previewModel}>
       {#snippet transport()}
         <PreviewTransport
           {playing}

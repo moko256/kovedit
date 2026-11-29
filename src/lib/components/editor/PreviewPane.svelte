@@ -1,19 +1,17 @@
 <script lang="ts">
   import { untrack, type Snippet } from "svelte";
   import { Separator } from "#lib/components/ui/separator/index.js";
-  import type { MainStore } from "#lib/editor/MainStore.svelte.js";
   import {
     COMPOSITION_HEIGHT,
     COMPOSITION_WIDTH,
   } from "#lib/editor/composition.js";
-  import { projectFps } from "#lib/editor/fps.js";
+  import type { PreviewReadModel } from "#lib/editor/preview-model.js";
   import {
     animationDelayCss,
     buildPropertyCssAnimation,
     propertyAnimationName,
   } from "#lib/editor/property-css-animation.js";
   import {
-    activeObjectsAtPlayhead,
     buildDrawableSvg,
     sceneObjectKey,
     type ActiveSceneObject,
@@ -21,10 +19,10 @@
   import { MediaElementPreviewSession } from "#lib/editor/video-preview.js";
 
   let {
-    store,
+    model,
     transport,
   }: {
-    store: MainStore;
+    model: PreviewReadModel;
     transport?: Snippet;
   } = $props();
 
@@ -39,11 +37,9 @@
   const mediaElements = new Map<string, HTMLMediaElement>();
   let mediaElementEpoch = $state(0);
 
-  let playing = $derived(store.playing);
-  let timelineFps = $derived(projectFps(store.project.info));
-  let activeObjects = $derived(
-    activeObjectsAtPlayhead(store.project, store.playheadFrame),
-  );
+  let playing = $derived(model.playing);
+  let timelineFps = $derived(model.timelineFps);
+  let activeObjects = $derived([...model.activeObjects]);
   let drawableObjects = $derived(
     activeObjects.filter((object) => object.drawable),
   );
@@ -157,7 +153,7 @@
       syncDelays(objects, fps);
       return;
     }
-    void store.transportEpoch;
+    void model.transportEpoch;
     syncDelays(
       untrack(() => objects),
       fps,

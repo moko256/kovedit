@@ -50,20 +50,20 @@ describe("MainAction clip drag history", () => {
     expect(clipStart(store, clip)).toBe(40);
     action.endClipDrag();
 
-    expect(store.undoStack).toHaveLength(1);
+    expect(action.history.undoStack).toHaveLength(1);
     action.undo();
     expect(clipStart(store, clip)).toBe(0);
-    expect(store.redoStack).toHaveLength(1);
+    expect(action.history.redoStack).toHaveLength(1);
 
     action.redo();
     expect(clipStart(store, clip)).toBe(40);
   });
 
   test("endClipDrag without a move does not push history", () => {
-    const { store, action } = projectWithClip();
+    const { action } = projectWithClip();
     action.beginClipDrag(0, 0);
     action.endClipDrag();
-    expect(store.undoStack).toHaveLength(0);
+    expect(action.history.undoStack).toHaveLength(0);
   });
 
   test("undo is ignored while a clip drag is pending", () => {
@@ -75,7 +75,7 @@ describe("MainAction clip drag history", () => {
     action.beginClipDrag(0, draggedIndex);
     action.undo();
     expect(clipStart(store, clip)).toBe(40);
-    expect(store.undoStack).toHaveLength(1);
+    expect(action.history.undoStack).toHaveLength(1);
   });
 });
 
