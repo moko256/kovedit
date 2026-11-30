@@ -1,10 +1,6 @@
-import { PLAYHEAD_FPS, projectFps, timelineFramesToPlayhead } from "./fps";
-import {
-  cloneTrackItems,
-  pushUndoEntry,
-  trackItemsEqual,
-  type HistoryEntry,
-} from "./history";
+import { projectFps, timelineFramesToPlayhead } from "./fps";
+import { cloneTrackItems, trackItemsEqual, type HistoryEntry } from "./history";
+import { DocumentHistory } from "./document-history";
 import { durationFramesForFile } from "./media";
 import type { MainStore } from "./MainStore.svelte";
 import { maxPlayheadFrames } from "./playhead";
@@ -30,6 +26,7 @@ import {
   type PropertyChannelId,
   type PropertyLayer,
 } from "./properties";
+import { TransportClock, type TransportHost } from "./transport";
 import {
   insertClipAtFrame,
   itemStartFrame,
@@ -45,8 +42,6 @@ import {
   createTextClip,
   createTrack,
   isClipNode,
-  restoreClipProperties,
-  restoreTrackProperties,
   setClipPlaybackRate,
   setClipTextContent,
   type ClipNode,
@@ -70,17 +65,52 @@ type PendingKeyframeDrag = {
   itemsBefore: TrackItem[];
 };
 
+function transportHostFromStore(store: MainStore): TransportHost {
+  return {
+    get playheadFrame() {
+      return store.playheadFrame;
+    },
+    setPlayheadFrame(frame) {
+      store.playheadFrame = frame;
+    },
+    get playing() {
+      return store.playing;
+    },
+    setPlaying(playing) {
+      store.playing = playing;
+    },
+    bumpTransportEpoch() {
+      store.transportEpoch += 1;
+    },
+    maxPlayheadFrames() {
+      return maxPlayheadFrames(store.project);
+    },
+  };
+}
+
 export class MainAction {
   #store: MainStore;
-  #timer: ReturnType<typeof setInterval> | null = null;
-  #playOriginMs = 0;
-  #playOriginFrame = 0;
+  #transport: TransportClock;
+  #history: DocumentHistory;
   #pendingClipDrag: PendingClipDrag | null = null;
   #pendingKeyframeDrag: PendingKeyframeDrag | null = null;
   #exporting = false;
 
   constructor(store: MainStore) {
     this.#store = store;
+    this.#transport = new TransportClock(transportHostFromStore(store));
+    this.#history = new DocumentHistory({
+      getProject: () => this.#store.project,
+      setProject: (project) => {
+        this.#store.project = project;
+      },
+      setSelection: (selection) => {
+        this.#store.selection = selection;
+      },
+      onAfterApply: () => {
+        this.#transport.clampToMax();
+      },
+    });
   }
 
   #propertyHost = (): PropertyMutationHost => ({
@@ -91,6 +121,10 @@ export class MainAction {
 
   get exporting(): boolean {
     return this.#exporting;
+  }
+
+  get history(): DocumentHistory {
+    return this.#history;
   }
 
   selectClip = (selection: Omit<ClipSelection, "type"> | null): void => {
@@ -341,10 +375,7 @@ export class MainAction {
       clipPropertiesBefore,
       clipPropertiesAfter: cloneClipProperties(item),
     });
-    const max = maxPlayheadFrames(this.#store.project);
-    if (this.#store.playheadFrame > max) {
-      this.#store.playheadFrame = max;
-    }
+    this.#transport.clampToMax();
   };
 
   setTextContent = (text: string): void => {
@@ -624,81 +655,34 @@ export class MainAction {
     if (this.#pendingClipDrag) {
       return;
     }
-    const stack = this.#store.undoStack;
-    if (stack.length === 0) {
-      return;
-    }
-    const entry = stack[stack.length - 1];
-    this.#store.undoStack = stack.slice(0, -1);
-    this.#store.redoStack = [...this.#store.redoStack, entry];
-    this.#applyHistoryItems(
-      entry.identity.trackIndex,
-      entry.before,
-      entry,
-      entry.clipPropertiesBefore,
-      entry.trackPropertiesBefore,
-    );
+    this.#history.undo();
   };
 
   redo = (): void => {
     if (this.#pendingClipDrag) {
       return;
     }
-    const stack = this.#store.redoStack;
-    if (stack.length === 0) {
-      return;
-    }
-    const entry = stack[stack.length - 1];
-    this.#store.redoStack = stack.slice(0, -1);
-    this.#store.undoStack = pushUndoEntry(this.#store.undoStack, entry);
-    this.#applyHistoryItems(
-      entry.identity.trackIndex,
-      entry.after,
-      entry,
-      entry.clipPropertiesAfter,
-      entry.trackPropertiesAfter,
-    );
+    this.#history.redo();
   };
 
   seek = (playheadFrame: number): void => {
-    const max = maxPlayheadFrames(this.#store.project);
-    const next = Math.max(0, Math.floor(playheadFrame));
-    this.#store.playheadFrame = max > 0 ? Math.min(next, max) : 0;
-    if (this.#store.playing) {
-      this.#playOriginMs = performance.now();
-      this.#playOriginFrame = this.#store.playheadFrame;
-      this.#store.transportEpoch += 1;
-    }
+    this.#transport.seek(playheadFrame);
   };
 
   nudgePlayhead = (deltaFrames: number): void => {
-    this.seek(this.#store.playheadFrame + deltaFrames);
+    this.#transport.nudgePlayhead(deltaFrames);
   };
 
   play = (): void => {
-    const max = maxPlayheadFrames(this.#store.project);
-    if (max <= 0) {
-      return;
-    }
-    if (this.#store.playheadFrame >= max) {
-      this.#store.playheadFrame = 0;
-    }
-    this.#store.playing = true;
-    this.#store.transportEpoch += 1;
-    this.#startTimer();
+    this.#transport.play();
   };
 
   stop = (): void => {
-    this.#store.playing = false;
-    this.#clearTimer();
+    this.#transport.stop();
   };
 
   togglePlay = (): void => {
-    if (this.#store.playing) {
-      this.stop();
-      return;
-    }
-    this.play();
+    this.#transport.togglePlay();
   };
 
   #commitInsertedClip = (
@@ -723,97 +707,14 @@ export class MainAction {
     if (itemIndex >= 0) {
       this.#store.selection = { type: "clip", trackIndex: index, itemIndex };
       const startFrame = itemStartFrame(items, itemIndex);
-      this.#store.playheadFrame = timelineFramesToPlayhead(
-        startFrame,
-        projectFps(project.info),
+      this.#transport.seek(
+        timelineFramesToPlayhead(startFrame, projectFps(project.info)),
       );
     }
   };
 
   #pushHistory = (entry: HistoryEntry): void => {
-    this.#store.undoStack = pushUndoEntry(this.#store.undoStack, entry);
-    this.#store.redoStack = [];
-  };
-
-  #applyHistoryItems = (
-    trackIndex: number,
-    items: TrackItem[],
-    entry: HistoryEntry,
-    clipProperties?: Map<string, unknown>,
-    trackProperties?: PropertyLayer,
-  ): void => {
-    const project = this.#store.project;
-    if (trackIndex < 0 || trackIndex >= project.tracks.length) {
-      return;
-    }
-    const track = project.tracks[trackIndex];
-    if (!track) {
-      return;
-    }
-    if (clipProperties && entry.identity.clip) {
-      restoreClipProperties(entry.identity.clip, clipProperties);
-    }
-    if (trackProperties) {
-      restoreTrackProperties(track, trackProperties);
-    }
-    const nextItems = cloneTrackItems(items);
-    const tracks = [...project.tracks];
-    tracks[trackIndex] = {
-      items: nextItems,
-      properties: clonePropertyLayer(track.properties),
-    };
-    this.#store.project = { ...project, tracks };
-
-    if (entry.identity.clip) {
-      const itemIndex = nextItems.indexOf(entry.identity.clip);
-      if (itemIndex >= 0) {
-        this.#store.selection = { type: "clip", trackIndex, itemIndex };
-      }
-    } else {
-      this.#store.selection = { type: "track", trackIndex };
-    }
-
-    const max = maxPlayheadFrames(this.#store.project);
-    if (this.#store.playheadFrame > max) {
-      this.#store.playheadFrame = max;
-    }
-  };
-
-  #startTimer = (): void => {
-    this.#clearTimer();
-    this.#playOriginMs = performance.now();
-    this.#playOriginFrame = this.#store.playheadFrame;
-    this.#timer = setInterval(() => {
-      this.#tick();
-    }, 1000 / PLAYHEAD_FPS);
-  };
-
-  #clearTimer = (): void => {
-    if (this.#timer === null) {
-      return;
-    }
-    clearInterval(this.#timer);
-    this.#timer = null;
-  };
-
-  #tick = (): void => {
-    if (!this.#store.playing) {
-      return;
-    }
-    const max = maxPlayheadFrames(this.#store.project);
-    if (max <= 0) {
-      this.stop();
-      return;
-    }
-    const elapsedSeconds = (performance.now() - this.#playOriginMs) / 1000;
-    const next =
-      this.#playOriginFrame + Math.floor(elapsedSeconds * PLAYHEAD_FPS);
-    if (next >= max) {
-      this.#store.playheadFrame = max;
-      this.stop();
-      return;
-    }
-    this.#store.playheadFrame = next;
+    this.#history.push(entry);
   };
 }
 

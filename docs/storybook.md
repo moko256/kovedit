@@ -8,7 +8,7 @@ pnpm storybook
 
 Stories live next to components as `*.stories.svelte` under `src/lib/components/editor/`.
 
-App wiring (store, actions, hotkeys, native menu) stays in `EditorApp.svelte`. Shell layout, menu bar, transport, timeline, and properties panes take props/callbacks so they render without `MainStore` / `MainAction`.
+App wiring (store, actions, hotkeys, native menu) stays in `EditorApp.svelte`. Shell layout, menu bar, transport, timeline, properties, and preview panes take props/callbacks (or a `PreviewReadModel`) so they render without `MainStore` / `MainAction`.
 
 Static build (optional, local only):
 

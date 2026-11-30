@@ -1,4 +1,3 @@
-import type { HistoryEntry } from "./history";
 import {
   createEmptyProject,
   type EditorSelection,
@@ -11,6 +10,4 @@ export class MainStore {
   playheadFrame = $state(0);
   playing = $state(false);
   transportEpoch = $state(0);
-  undoStack = $state<HistoryEntry[]>([]);
-  redoStack = $state<HistoryEntry[]>([]);
 }
